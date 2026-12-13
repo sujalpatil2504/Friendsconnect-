@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FriendConnect</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141127;--panel:#1e1a38;--line:#332d57;--text:#f1effc;--dim:#a39dc4;--me:#6c4cf1;--live:#37e0a6;--bad:#ff5d73}
+[data-theme=light]{--bg:#f5f4fb;--panel:#fff;--line:#e1def2;--text:#1c1836;--dim:#6b668a;--live:#0b9e6e}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg);color:var(--text)}
+input,textarea,button{font:inherit;color:inherit}input,textarea{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;width:100%}
+button{background:var(--me);color:#fff;border:0;border-radius:12px;padding:8px 14px;cursor:pointer;transition:.15s}button:hover{filter:brightness(1.15)}
+button.q{background:transparent;color:var(--text);border:1px solid var(--line)}button.red{background:var(--bad)}
+.app{display:grid;grid-template-columns:170px 320px 1fr;height:100dvh}nav,.list{background:var(--panel);border-right:1px solid var(--line);padding:12px;overflow:auto}
+nav{display:flex;flex-direction:column;gap:6px}.chat{display:flex;flex-direction:column;min-width:0;min-height:0}
+.row{display:flex;gap:10px;align-items:center;padding:8px;border-radius:14px}.row.hit{cursor:pointer}.row.hit:hover{background:var(--line)}.grow{flex:1;min-width:0}
+.dim{color:var(--dim);font-size:13px}.av{width:42px;height:42px;border-radius:50%;background:var(--me);color:#fff;display:grid;place-items:center;object-fit:cover;flex:none}
+.on{box-shadow:0 0 0 3px var(--live)}.badge{background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;font-size:12px}
+.msgs{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:75%;padding:8px 12px;border-radius:18px 18px 18px 4px;background:var(--panel);align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.mine{align-self:flex-end;background:var(--me);color:#fff;border-radius:18px 18px 4px 18px}.m img{max-width:100%;border-radius:10px}.m a{color:inherit}.m small{display:block;opacity:.7;text-align:right}
+.bar{display:flex;gap:8px;padding:10px;align-items:center}.card,form{display:flex;flex-direction:column;gap:10px}
+.auth{max-width:360px;margin:8vh auto;padding:20px}h1{font-size:44px;margin:0;font-weight:800}
+.call{position:fixed;inset:0;background:#0d0a1d;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:9}
+.call video{width:100%;height:65vh;object-fit:contain}.call video.self{position:absolute;right:12px;top:12px;width:28%;max-width:220px;height:auto;border-radius:14px}
+.call .big{width:120px;height:120px;font-size:40px}.back{display:none}
+@media(max-width:800px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}nav{flex-direction:row;overflow-x:auto}.chat,.app.open .list,.app.open nav{display:none}.app.open{grid-template-rows:1fr}.app.open .chat{display:flex}.back{display:inline}}
+</style></head><body><div id="root"></div>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Paste your project values (Supabase > Settings > API). The anon key is safe to publish.
+const URL_='https://YOUR-PROJECT.supabase.co', KEY='YOUR-ANON-KEY';
+// Add a TURN server here so calls work across strict networks.
+const ICE={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+const db=supabase.createClient(URL_,KEY), {useState,useEffect,useRef}=React, html=htm.bind(React.createElement);
+const fail=r=>{if(r.error)alert(r.error.message);return !r.error};
+const online=p=>p.last_seen&&Date.now()-new Date(p.last_seen)<70000;
+const status=p=>online(p)?'Online':p.last_seen?'Last seen '+new Date(p.last_seen).toLocaleString():'Offline';
+const Av=({p,big})=>{const c='av'+(big?' big':'')+(online(p)?' on':'');return p.avatar_url?html`<img class=${c} src=${p.avatar_url} alt=""/>`:html`<div class=${c}>${p.name[0]}</div>`};
+const vals=e=>{e.preventDefault();return Object.fromEntries(new FormData(e.target))};
+
+function Auth(){
+ const [mode,set]=useState('login'),[note,setNote]=useState('');
+ async function go(e){const v=vals(e);let r;
+  if(mode==='signup'){const u=v.username.toLowerCase();
+   const free=await db.rpc('username_free',{u});if(!fail(free))return;if(!free.data)return setNote('That username is taken.');
+   r=await db.auth.signUp({email:v.email,password:v.password,options:{data:{name:v.name.trim(),username:u}}});
+   if(!r.error&&!r.data.session)setNote('Check your email to confirm your account.')}
+  else if(mode==='forgot'){r=await db.auth.resetPasswordForEmail(v.email,{redirectTo:location.origin});if(!r.error)setNote('Reset link sent. Check your email.')}
+  else r=await db.auth.signInWithPassword(v);
+  fail(r)}
+ return html`<div class="auth card"><h1>FriendConnect</h1><p class="dim">Chat and call the people you’ve accepted.</p>
+ <form onSubmit=${go} key=${mode}>
+  ${mode==='signup'&&html`<input name="name" placeholder="Name" required maxLength="50"/><input name="username" placeholder="Username (3–20 letters, numbers, _)" required pattern="[A-Za-z0-9_]{3,20}"/>`}
+  <input name="email" type="email" placeholder="Email" required/>
+  ${mode!=='forgot'&&html`<input name="password" type="password" placeholder="Password (8+ characters)" required minLength="8"/>`}
+  <button>${{login:'Log in',signup:'Create account',forgot:'Send reset link'}[mode]}</button></form>
+ <p>${note}</p>${['login','signup','forgot'].filter(m=>m!==mode).map(m=>html`<button class="q" onClick=${()=>set(m)}>${{login:'Back to login',signup:'Create an account',forgot:'Forgot password?'}[m]}</button>`)}</div>`}
+
+function Main({uid}){
+ const [me,setMe]=useState(),[people,setPeople]=useState({}),[links,setLinks]=useState([]),[unread,setUnread]=useState([]);
+ const [tab,setTab]=useState('chats'),[sel,setSel]=useState(),[msgs,setMsgs]=useState([]),[found,setFound]=useState([]);
+ const [typing,setTyping]=useState(false),[call,setCall]=useState(),[text,setText]=useState('');
+ const chans=useRef({}),selRef=useRef(),callRef=useRef(),rtc=useRef({ice:[]}),end=useRef(),tt=useRef();
+ selRef.current=sel;callRef.current=call;
+ const other=l=>l.requester===uid?l.addressee:l.requester;
+ const friends=links.filter(l=>l.status==='accepted'&&people[other(l)]);
+ const incoming=links.filter(l=>l.status==='pending'&&l.addressee===uid);
+ const notify=t=>{if(localStorage.notify==='1'&&document.hidden&&window.Notification?.permission==='granted')new Notification(t)};
+
+ async function load(){
+  const l=(await db.from('friendships').select()).data||[];
+  const ids=[uid,...l.map(x=>x.requester===uid?x.addressee:x.requester)];
+  const p=(await db.from('profiles').select().in('id',ids)).data||[];
+  setLinks(l);setPeople(Object.fromEntries(p.map(x=>[x.id,x])));setMe(p.find(x=>x.id===uid));
+  await db.from('messages').update({delivered_at:new Date().toISOString()}).eq('receiver',uid).is('delivered_at',null);
+  setUnread((await db.from('messages').select('sender').eq('receiver',uid).is('read_at',null)).data||[])}
+ async function loadChat(){const f=selRef.current;if(!f)return setMsgs([]);
+  if(!document.hidden)await db.from('messages').update({read_at:new Date().toISOString()}).eq('receiver',uid).eq('sender',f).is('read_at',null);
+  const r=await db.from('messages').select().or(`and(sender.eq.${uid},receiver.eq.${f}),and(sender.eq.${f},receiver.eq.${uid})`).order('id',{ascending:false}).limit(200);
+  if(selRef.current!==f)return;
+  const rows=(r.data||[]).reverse();
+  for(const m of rows)if(m.file_path)m.url=(await db.storage.from('files').createSignedUrl(m.file_path,3600)).data?.signedUrl;
+  if(selRef.current===f)setMsgs(rows)}
+
+ useEffect(()=>{
+  const beat=async()=>{const {data}=await db.from('profiles').select('show_status').eq('id',uid).single();
+   await db.from('profiles').update({last_seen:data?.show_status?new Date().toISOString():null}).eq('id',uid);load()};
+  beat();const i=setInterval(beat,30000);
+  const ch=db.channel('db').on('postgres_changes',{event:'*',schema:'public',table:'messages'},e=>{
+    if(e.eventType==='INSERT'&&e.new.receiver===uid)notify('New message');load();loadChat()})
+   .on('postgres_changes',{event:'*',schema:'public',table:'friendships'},e=>{
+    if(e.new.addressee===uid&&e.new.status==='pending')notify('New friend request');
+    if(e.new.requester===uid&&e.new.status==='accepted')notify('Friend request accepted');load()}).subscribe();
+  document.addEventListener('visibilitychange',loadChat);
+  return()=>{clearInterval(i);db.removeChannel(ch);document.removeEventListener('visibilitychange',loadChat);Object.values(chans.current).forEach(c=>db.removeChannel(c));chans.current={};hang(false)}},[]);
+ useEffect(()=>{setTyping(false);setMsgs([]);loadChat().then(load)},[sel]);
+ useEffect(()=>end.current?.scrollIntoView(),[msgs]);
+
+ // one private channel per friend: typing and call signalling
+ const ids=friends.map(other).sort().join();
+ useEffect(()=>{const want=ids?ids.split(','):[];
+  for(const f of Object.keys(chans.current))if(!want.includes(f)){db.removeChannel(chans.current[f]);delete chans.current[f];if(callRef.current?.f===f)hang(false)}
+  for(const f of want)if(!chans.current[f])chans.current[f]=db.channel('dm:'+[uid,f].sort().join(':'),{config:{private:true}})
+   .on('broadcast',{event:'typing'},()=>{if(selRef.current!==f)return;setTyping(true);clearTimeout(tt.current);tt.current=setTimeout(()=>setTyping(false),2000)})
+   .on('broadcast',{event:'sig'},({payload})=>signal(f,payload)).subscribe()},[ids]);
+
+ const tell=(f,payload)=>chans.current[f]?.send({type:'broadcast',event:'sig',payload});
+ const change=c=>{callRef.current=c;setCall(c)};
+ async function signal(f,s){const c=callRef.current;
+  if(s.type==='offer'){if(c)return tell(f,{type:'busy'});rtc.current={ice:[],offer:s.sdp};notify('Incoming call');change({f,video:s.video,state:'incoming'});return}
+  if(c?.f!==f)return;
+  const r=rtc.current;
+  if(s.type==='ice'){r.pc?.remoteDescription?r.pc.addIceCandidate(s.c):r.ice.push(s.c)}
+  else if(s.type==='answer'){await r.pc.setRemoteDescription(s.sdp);r.ice.splice(0).forEach(x=>r.pc.addIceCandidate(x));change({...c,state:'active',since:Date.now()})}
+  else{hang(false);alert(s.type==='busy'?'They are on another call.':'Call ended.')}}
+ async function peer(f,video){
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true,video});
+  const pc=new RTCPeerConnection(ICE),r=rtc.current;r.pc=pc;r.local=stream;r.remote=new MediaStream();
+  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.ontrack=e=>r.remote.addTrack(e.track);
+  pc.onicecandidate=e=>e.candidate&&tell(f,{type:'ice',c:e.candidate});
+  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed'){hang();alert('Call connection failed.')}};
+  return pc}
+ async function start(video){const f=sel;if(callRef.current)return;rtc.current={ice:[]};change({f,video,state:'calling'});
+  try{const pc=await peer(f,video);await pc.setLocalDescription(await pc.createOffer());tell(f,{type:'offer',sdp:pc.localDescription,video});
+   rtc.current.timer=setTimeout(()=>{if(callRef.current?.state==='calling'){hang();alert('No answer.')}},30000)}
+  catch(e){hang();alert('Could not start the call: '+e.message)}}
+ async function answer(){const c=callRef.current;
+  try{const pc=await peer(c.f,c.video),r=rtc.current;await pc.setRemoteDescription(r.offer);
+   await pc.setLocalDescription(await pc.createAnswer());tell(c.f,{type:'answer',sdp:pc.localDescription});
+   r.ice.splice(0).forEach(x=>pc.addIceCandidate(x));change({...c,state:'active',since:Date.now()})}
+  catch(e){hang();alert('Could not answer: '+e.message)}}
+ function hang(send=true){const c=callRef.current,r=rtc.current;if(send&&c)tell(c.f,{type:'end'});
+  clearTimeout(r.timer);r.local?.getTracks().forEach(t=>t.stop());r.pc?.close();rtc.current={ice:[]};change()}
+
+ async function send(e){e.preventDefault();const body=text.trim();if(!body)return;
+  if(fail(await db.from('messages').insert({sender:uid,receiver:sel,body}))){setText('');loadChat()}}
+ async function sendFile(e){const file=e.target.files[0];e.target.value='';if(!file)return;if(file.size>10485760)return alert('Files must be under 10 MB.');
+  const path=`${uid}/${sel}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]/g,'_')}`;
+  if(fail(await db.storage.from('files').upload(path,file))&&fail(await db.from('messages').insert({sender:uid,receiver:sel,file_path:path,file_name:file.name})))loadChat()}
+ async function search(e){const q=e.target.value.replace(/[^\w ]/g,'');if(q.length<2)return setFound([]);
+  setFound((await db.from('profiles').select().or(`username.ilike.%${q}%,name.ilike.%${q}%`).neq('id',uid).limit(10)).data||[])}
+ const act=async q=>{if(fail(await q))load()};
+ async function save(e){const {password,avatar,...v}=vals(e);v.show_status=!!v.show_status;v.username=v.username.toLowerCase();
+  if(avatar.size){const path=`${uid}/${crypto.randomUUID()}`;if(!fail(await db.storage.from('avatars').upload(path,avatar)))return;v.avatar_url=db.storage.from('avatars').getPublicUrl(path).data.publicUrl}
+  if(password&&!fail(await db.auth.updateUser({password})))return;
+  if(fail(await db.from('profiles').update(v).eq('id',uid))){alert('Saved.');load()}}
+
+ if(!me)return html`<p class="auth">Loading…</p>`;
+ const friend=sel&&friends.some(l=>other(l)===sel)&&people[sel], link=id=>links.find(l=>other(l)===id);
+ const count=id=>unread.filter(m=>m.sender===id).length;
+ const person=(p,extra,click)=>html`<div class=${'row'+(click?' hit':'')} key=${p.id} onClick=${click}><${Av} p=${p}/><div class="grow"><b>${p.name}</b><div class="dim">@${p.username}<br/>${extra?.note}</div></div>${extra?.end}</div>`;
+ return html`<div class=${'app'+(friend?' open':'')}>
+ <nav><div class="row"><${Av} p=${me}/><b>${me.name}</b></div>
+  ${[['chats','Chats',unread.length],['friends','Friends'],['requests','Requests',incoming.length],['settings','Settings']].map(([k,n,c])=>html`<button class=${tab===k?'':'q'} onClick=${()=>setTab(k)}>${n} ${c?html`<span class="badge">${c}</span>`:''}</button>`)}</nav>
+ <section class="list">
+  ${tab==='chats'&&(friends.length?friends.map(l=>{const p=people[other(l)],n=count(p.id);return person(p,{note:status(p),end:n?html`<span class="badge">${n}</span>`:null},()=>setSel(p.id))}):html`<p>No chats yet. Open Friends and search for someone.</p>`)}
+  ${tab==='friends'&&html`<input placeholder="Search by name or username" onChange=${search}/>
+   ${found.map(p=>{const l=link(p.id);return person(p,{end:l?html`<span class="dim">${l.status}</span>`:html`<button onClick=${()=>act(db.from('friendships').insert({requester:uid,addressee:p.id}))}>Add</button>`})})}
+   <h3>Your friends</h3>${friends.map(l=>person(people[other(l)],{note:status(people[other(l)]),end:html`<button class="q" onClick=${()=>act(db.from('friendships').delete().eq('id',l.id))}>Remove</button><button class="red" onClick=${()=>act(db.rpc('block_friend',{f:l.id}))}>Block</button>`}))}`}
+  ${tab==='requests'&&(incoming.length?incoming.map(l=>people[l.requester]&&person(people[l.requester],{end:html`<button onClick=${()=>act(db.rpc('accept_request',{f:l.id}))}>Accept</button><button class="q" onClick=${()=>act(db.from('friendships').delete().eq('id',l.id))}>Reject</button>`})):html`<p>No pending requests.</p>`)}
+  ${tab==='settings'&&html`<form onSubmit=${save}>
+    <label>Name<input name="name" defaultValue=${me.name} required/></label>
+    <label>Username<input name="username" defaultValue=${me.username} required pattern="[A-Za-z0-9_]{3,20}"/></label>
+    <label>Bio<textarea name="bio" defaultValue=${me.bio} maxLength="200"></textarea></label>
+    <label>Profile picture<input name="avatar" type="file" accept="image/*"/></label>
+    <label>New password<input name="password" type="password" minLength="8"/></label>
+    <label><input style=${{width:'auto'}} type="checkbox" name="show_status" defaultChecked=${me.show_status}/> Show my online status</label>
+    <button>Save changes</button></form>
+   <div class="card" style=${{marginTop:10}}>
+    <button class="q" onClick=${()=>{const t=document.documentElement.dataset.theme==='light'?'':'light';document.documentElement.dataset.theme=localStorage.theme=t}}>Switch theme</button>
+    <button class="q" onClick=${async()=>{const p=await window.Notification?.requestPermission();localStorage.notify=localStorage.notify==='1'?'0':p==='granted'?'1':'0';alert('Notifications '+(localStorage.notify==='1'?'on':'off'))}}>Toggle notifications</button>
+    <h3>Blocked users</h3>${links.filter(l=>l.status==='blocked'&&l.blocked_by===uid).map(l=>people[other(l)]&&person(people[other(l)],{end:html`<button class="q" onClick=${()=>act(db.from('friendships').delete().eq('id',l.id))}>Unblock</button>`}))}
+    <button class="red" onClick=${()=>db.auth.signOut()}>Log out</button></div>`}
+ </section>
+ <main class="chat">${!friend?html`<p class="auth dim">Pick a friend to start talking.</p>`:html`
+  <header class="bar"><button class="q back" onClick=${()=>setSel()}>Back</button><${Av} p=${friend}/><div class="grow"><b>${friend.name}</b><div class="dim">${typing?'Typing…':status(friend)}${friend.bio&&' | '+friend.bio}</div></div>
+   <button onClick=${()=>start(false)}>Voice</button><button onClick=${()=>start(true)}>Video</button></header>
+  <div class="msgs">${msgs.map(m=>html`<div key=${m.id} class=${'m'+(m.sender===uid?' mine':'')}>${m.body}
+    ${m.url&&(/\.(png|jpe?g|gif|webp)$/i.test(m.file_name)?html`<a href=${m.url} target="_blank"><img src=${m.url} alt=${m.file_name}/></a>`:html`<a href=${m.url} target="_blank">${m.file_name}</a>`)}
+    <small>${new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})} ${m.sender===uid?(m.read_at?'Read':m.delivered_at?'Delivered':'Sent'):''}</small></div>`)}<div ref=${end}></div></div>
+  <form class="bar" style=${{flexDirection:'row'}} onSubmit=${send}><label class="dim" style=${{cursor:'pointer'}}>Attach<input type="file" hidden onChange=${sendFile}/></label>
+   ${['😊','😂','❤️','👍'].map(x=>html`<span style=${{cursor:'pointer'}} onClick=${()=>setText(t=>t+x)}>${x}</span>`)}
+   <input value=${text} placeholder="Message" maxLength="4000" onChange=${e=>{setText(e.target.value);chans.current[sel]?.send({type:'broadcast',event:'typing',payload:{}})}}/><button>Send</button></form>`}</main>
+ ${call&&people[call.f]&&html`<${Call} call=${call} p=${people[call.f]} rtc=${rtc} answer=${answer} hang=${hang}/>`}</div>`}
+
+function Call({call,p,rtc,answer,hang}){
+ const [,tick]=useState(0),box=useRef(),rv=useRef(),lv=useRef();
+ useEffect(()=>{const i=setInterval(()=>tick(n=>n+1),500);return()=>clearInterval(i)},[]);
+ useEffect(()=>{const r=rtc.current;for(const [v,s] of [[rv,r.remote],[lv,r.local]])if(v.current&&s&&v.current.srcObject!==s)v.current.srcObject=s});
+ const flip=k=>rtc.current.local?.getTracks().filter(t=>t.kind===k).forEach(t=>t.enabled=!t.enabled);
+ const off=k=>rtc.current.local?.getTracks().some(t=>t.kind===k&&!t.enabled);
+ const s=call.since?Math.floor((Date.now()-call.since)/1000):0;
+ return html`<div class="call" ref=${box}>
+  ${call.video&&call.state==='active'?html`<video ref=${rv} autoPlay playsInline/>`:html`<${Av} p=${p} big/>`}
+  ${!call.video&&html`<audio ref=${rv} autoPlay/>`}
+  ${call.video&&html`<video class="self" ref=${lv} autoPlay playsInline muted/>`}
+  <h2>${p.name}</h2><div>${call.state==='active'?`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`:call.state==='calling'?'Calling…':`Incoming ${call.video?'video':'voice'} call`}</div>
+  <div class="bar">${call.state==='incoming'?html`<button onClick=${answer}>Accept</button><button class="red" onClick=${()=>hang()}>Decline</button>`:html`
+   <button onClick=${()=>flip('audio')}>${off('audio')?'Unmute':'Mute'}</button>
+   ${call.video&&html`<button onClick=${()=>flip('video')}>${off('video')?'Camera on':'Camera off'}</button><button onClick=${()=>box.current.requestFullscreen?.()}>Full screen</button>`}
+   <button class="red" onClick=${()=>hang()}>End call</button>`}</div></div>`}
+
+function App(){
+ const [s,setS]=useState(),[reset,setReset]=useState(false);
+ useEffect(()=>{db.auth.getSession().then(r=>setS(r.data.session));
+  db.auth.onAuthStateChange((e,x)=>{setS(x);if(e==='PASSWORD_RECOVERY')setReset(true)})},[]);
+ if(reset)return html`<form class="auth" onSubmit=${async e=>{if(fail(await db.auth.updateUser(vals(e))))setReset(false)}}><h2>Set a new password</h2><input name="password" type="password" required minLength="8"/><button>Save password</button></form>`;
+ return s?html`<${Main} key=${s.user.id} uid=${s.user.id}/>`:html`<${Auth}/>`}
+document.documentElement.dataset.theme=localStorage.theme||'';
+ReactDOM.createRoot(document.getElementById('root')).render(html`<${App}/>`);
+</script></body></html>
